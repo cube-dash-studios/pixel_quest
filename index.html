@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Pixel Quest Deluxe</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10182d;color:white;font-family:system-ui,Arial;display:flex;justify-content:center;align-items:center;min-height:100vh;overflow:hidden;touch-action:manipulation}
+#wrap{width:min(100vw,1000px);padding:8px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:5/3;background:#64bef5;border:3px solid #263957;border-radius:12px;touch-action:none}
+#hint{text-align:center;font-size:12px;color:#bdc9df;margin-top:5px}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="game" width="800" height="480"></canvas>
+<div id="hint">Keyboard: A/D or ←/→ move · Space/W/↑ jump · Shift dash · P pause. Touch controls are shown in-game.</div>
+</div>
+<script>
+"use strict";
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const W=800,H=480,T=40;
+const C={white:"#fff",black:"#191928",yellow:"#ffdc37",red:"#e63746",green:"#41d264",blue:"#2d69e6",purple:"#914bdc",orange:"#ff9128"};
+const SAVE="pixelQuestDeluxeSaveV2",SETTINGS="pixelQuestDeluxeSettingsV2";
+let data={coins:0,gems:0,xp:0,totalCoins:0,deaths:0,bosses:0,completed:0,extraLives:0,jumpUpgrade:0,speedUpgrade:0,ownedSkins:["Blue"],skin:"Blue",ownedPets:["None"],pet:"None",achievements:[]};
+let settings={music:true,sound:true,volume:.3,difficulty:"Easy"};
+try{data={...data,...JSON.parse(localStorage.getItem(SAVE)||"{}")}}catch(e){}
+try{settings={...settings,...JSON.parse(localStorage.getItem(SETTINGS)||"{}")}}catch(e){}
+const save=()=>{localStorage.setItem(SAVE,JSON.stringify(data));};
+const saveSettings=()=>localStorage.setItem(SETTINGS,JSON.stringify(settings));
+const skins={Blue:"#2d69e6",Red:"#e63746",Green:"#2dbd5a",Purple:"#914bdc",Gold:"#f5b91e",Pink:"#f564af",Ice:"#64dcf5"};
+const skinPrices={Blue:0,Red:15,Green:20,Purple:30,Gold:50,Pink:60,Ice:75};
+const pets={"None":0,"Slime":40,"Mini Ghost":60,"Little Dragon":100};
+const worlds=[
+{name:"Green Forest",sky:"#64bef5",ground:"#734b28",grass:"#41b94b",boss:"#914bdc",map:["                    ","                    ","        C           ","     ###       C    ","             E      ","   C    ###         ","                    ","       C        F   ","  ###       ###     ","                    ","P              C    ","####################"]},
+{name:"Desert Ruins",sky:"#f5af5f",ground:"#915f2d",grass:"#dcaf41",boss:"#cd5a23",map:["                    ","       C            ","      ###     C     ","             E      ","   ###         ###  ","          C         ","      ###           "," C             F    "," ###   E    ###     ","                    ","P        C          ","####################"]},
+{name:"Frozen Peaks",sky:"#78beeb",ground:"#5a7396",grass:"#b4e1f5",boss:"#417ddc",map:["                    ","    C          C    ","   ###              ","             E      ","       ###          "," C              ### "," ###     C          ","            ###  F  ","       E            ","  ###        ###    ","P                   ","####################"]},
+{name:"Volcano Valley",sky:"#643741",ground:"#552d23",grass:"#dc4b23",boss:"#e64123",map:["                    ","          C         ","         ###   C    ","   E                ","  ###       ###     ","        C           ","       ###     E    "," C             F    "," ###   ###   ###    ","                    ","P       C           ","####################"]},
+{name:"Space Station",sky:"#141441",ground:"#414169",grass:"#5a64c8",boss:"#b441c8",map:["                    ","    C         C     ","   ###              ","            E       ","       ###          "," C              ### "," ###      C         ","          ###   F   ","   E                ","      ###    ###    ","P                   ","####################"]}
+];
+let state="title",level=0,lives=5,frame=0,invincible=0,player={x:50,y:350,w:28,h:34,vy:0,dir:1,jumps:2},checkpoint={x:50,y:350,reached:false};
+let solids=[],coins=[],gems=[],powerups=[],enemies=[],exit=null,boss=null,bossHP=0,bossMax=0,bossDir=-1,shots=[],particles=[];
+let shield=0,speedBoost=0,dash=0,dashCooldown=0,score=0,runCoins=0,shopTab="skins";
+let keys={},touch={left:false,right:false,jump:false,dash:false},pointer=null;
+const rect=(x,y,w,h)=>({x,y,w,h});
+const hit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+function diff(){return settings.difficulty==="Easy"?[5,1,13]:settings.difficulty==="Normal"?[4,1.5,12]:[3,2.2,11]}
+function xpAdd(n){let old=playerLevel();data.xp+=n;if(playerLevel()>old){burst(player.x,player.y,"#ffdc37",24);tone([523,659,784])}save()}
+function playerLevel(){return 1+Math.floor(data.xp/100)}
+function achievement(s){if(!data.achievements.includes(s)){data.achievements.push(s);xpAdd(25);save()}}
+let audioCtx=null,musicTimer=null,musicStep=0;
+function tone(freqs=[880,1175]){if(!settings.sound)return;try{audioCtx=audioCtx||new(window.AudioContext||window.webkitAudioContext)();freqs.forEach((f,i)=>{let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type="square";o.frequency.value=f;g.gain.setValueAtTime(.035,audioCtx.currentTime+i*.07);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+i*.07+.09);o.connect(g);g.connect(audioCtx.destination);o.start(audioCtx.currentTime+i*.07);o.stop(audioCtx.currentTime+i*.07+.1)})}catch(e){}}
+const melody=[523,659,784,1046,784,659,587,784,698,880,1046,1175,1046,880,784,659,523,784,1046,784,587,698,880,1046];
+function music(){if(!settings.music||!settings.volume||document.hidden)return;try{audioCtx=audioCtx||new(window.AudioContext||window.webkitAudioContext)();let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type="square";o.frequency.value=melody[musicStep++%melody.length];g.gain.value=.012*settings.volume;o.connect(g);g.connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+.12)}catch(e){}}
+setInterval(music,145);
+function burst(x,y,color,n=8){for(let i=0;i<n;i++)particles.push({x,y,vx:Math.random()*6-3,vy:Math.random()*-5+1,life:18+Math.random()*15,color})}
+function loadLevel(n){let m=worlds[n].map;solids=[];coins=[];gems=[];powerups=[];enemies=[];shots=[];particles=[];exit=null;
+m.forEach((line,row)=>[...line].forEach((ch,col)=>{let x=col*T,y=row*T;if(ch==="#")solids.push(rect(x,y,T,T));if(ch==="C")coins.push(rect(x+12,y+12,16,16));if(ch==="E")enemies.push({r:rect(x+5,y+8,30,30),speed:Math.random()<.5?1.2:-1.2});if(ch==="F")exit=rect(x+8,y-20,30,60);if(ch==="P"){player.x=x+5;player.y=y-10}}));
+gems.push(rect(355,205,18,18));powerups.push({r:rect(515,325,22,22),type:"shield"});if(n%2===0)powerups.push({r:rect(235,325,22,22),type:"speed"});
+player.vy=0;player.jumps=2;checkpoint={x:player.x,y:player.y,reached:false};boss=rect(570,350,65,50);bossHP=bossMax=3+n*2;bossDir=-1;shield=0;speedBoost=0}
+function startGame(){lives=diff()[0]+data.extraLives;level=0;score=0;runCoins=0;invincible=0;dash=0;dashCooldown=0;loadLevel(level);state="playing"}
+function moveX(dx){player.x+=dx;for(let b of solids)if(hit(player,b)){if(dx>0)player.x=b.x-player.w;else if(dx<0)player.x=b.x+b.w}}
+function moveY(){player.y+=player.vy;let grounded=false;for(let b of solids)if(hit(player,b)){if(player.vy>0){player.y=b.y-player.h;player.vy=0;grounded=true;player.jumps=2}else if(player.vy<0){player.y=b.y+b.h;player.vy=0}}return grounded}
+function hurt(){if(invincible>0||shield>0)return;lives--;data.deaths++;save();if(lives<=0){state="gameover"}else{player.x=checkpoint.x;player.y=checkpoint.y;player.vy=0;invincible=120}}
+function buyUpgrade(i){let prices=[10,15,20],owned=[data.extraLives,data.jumpUpgrade,data.speedUpgrade];if(data.coins<prices[i]||owned[i]>=5)return;data.coins-=prices[i];if(i===0)data.extraLives++;if(i===1)data.jumpUpgrade++;if(i===2)data.speedUpgrade++;save();tone()}
+function buySkin(name){let p=skinPrices[name];if(data.ownedSkins.includes(name))data.skin=name;else if(data.coins>=p){data.coins-=p;data.ownedSkins.push(name);data.skin=name;tone()}save()}
+function buyPet(name){let p=pets[name];if(data.ownedPets.includes(name))data.pet=name;else if(data.coins>=p){data.coins-=p;data.ownedPets.push(name);data.pet=name;tone()}save()}
+function drawText(t,x,y,size=22,color="#fff",align="left"){ctx.font=`${size}px system-ui`;ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(t,x,y);ctx.textAlign="left"}
+function button(x,y,w,h,label,color){ctx.fillStyle="#142038";round(x,y+4,w,h,9);ctx.fillStyle=color;round(x,y,w,h,9);ctx.strokeStyle="#fff";ctx.lineWidth=2;roundStroke(x,y,w,h,9);drawText(label,x+w/2,y+h/2+7,21,"#fff","center")}
+function round(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function roundStroke(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.stroke()}
+function background(){let d=worlds[level]||worlds[0];ctx.fillStyle=d.sky;ctx.fillRect(0,0,W,H);if(level===4){for(let i=0;i<40;i++){ctx.fillStyle="#fff";ctx.fillRect((i*97)%W,(i*53)%330,2,2)}}else{ctx.fillStyle="#ffeb78";ctx.beginPath();ctx.arc(690,85,42,0,Math.PI*2);ctx.fill();for(let i=0;i<4;i++){let x=(i*230+frame/2)%950-80,y=65+(i%2)*65;ctx.fillStyle="#fff";ctx.beginPath();ctx.ellipse(x+40,y+15,43,13,0,0,7);ctx.arc(x+25,y+10,20,0,7);ctx.arc(x+55,y+5,24,0,7);ctx.fill()}ctx.fillStyle="#739ebd";ctx.beginPath();ctx.moveTo(0,340);ctx.lineTo(130,170);ctx.lineTo(270,340);ctx.fill();ctx.fillStyle="#5a91b4";ctx.beginPath();ctx.moveTo(180,350);ctx.lineTo(390,155);ctx.lineTo(590,350);ctx.fill()}ctx.fillStyle=d.grass;ctx.beginPath();ctx.ellipse(180,420,280,110,0,0,7);ctx.ellipse(650,430,320,110,0,0,7);ctx.fill()}
+function drawPlayer(){if(invincible>0&&frame%8<4)return;let x=player.x,y=player.y,c=skins[data.skin]||skins.Blue;ctx.fillStyle="#37291f";ctx.fillRect(x+4,y+27,9,8);ctx.fillRect(x+16,y+27,9,8);ctx.fillStyle=c;ctx.fillRect(x+3,y+13,23,17);ctx.fillStyle="#f5af78";ctx.fillRect(x+5,y,19,17);ctx.fillStyle="#552d1e";ctx.fillRect(x+3,y,23,7);ctx.fillStyle="#191928";ctx.fillRect(player.dir>0?x+19:x+9,y+8,3,4);if(shield>0){ctx.strokeStyle="#64dcff";ctx.lineWidth=3;ctx.beginPath();ctx.arc(x+14,y+17,27,0,7);ctx.stroke()}}
+function drawPet(){if(data.pet==="None")return;let x=player.x-25+Math.sin(frame*.1)*5,y=player.y+15+Math.sin(frame*.15)*5;ctx.fillStyle=data.pet==="Slime"?"#41d264":data.pet==="Mini Ghost"?"#fff":"#ff9128";ctx.beginPath();ctx.arc(x+11,y+10,11,0,7);ctx.fill();ctx.fillStyle="#191928";ctx.fillRect(x+7,y+8,3,3);ctx.fillRect(x+15,y+8,3,3)}
+function drawCoin(r){let w=Math.max(5,14-Math.abs(Math.sin(frame*.12))*9);ctx.fillStyle="#b46e0a";ctx.beginPath();ctx.ellipse(r.x+8,r.y+9,w/2,9,0,0,7);ctx.fill();ctx.fillStyle="#ffdc37";ctx.beginPath();ctx.ellipse(r.x+8,r.y+9,Math.max(2,w/2-2),7,0,0,7);ctx.fill()}
+function drawWorld(){background();let d=worlds[level];for(let b of solids){ctx.fillStyle=d.ground;ctx.fillRect(b.x,b.y,b.w,b.h);ctx.fillStyle=d.grass;ctx.fillRect(b.x,b.y,b.w,10);ctx.fillStyle="#fff";ctx.fillRect(b.x,b.y,b.w,3)}coins.forEach(drawCoin);gems.forEach(r=>{ctx.fillStyle="#28e6f5";ctx.beginPath();ctx.moveTo(r.x+9,r.y);ctx.lineTo(r.x+18,r.y+9);ctx.lineTo(r.x+9,r.y+18);ctx.lineTo(r.x,r.y+9);ctx.fill()});powerups.forEach(p=>{ctx.fillStyle=p.type==="shield"?"#64dcff":"#ff9128";ctx.beginPath();ctx.arc(p.r.x+11,p.r.y+11,13,0,7);ctx.fill();drawText(p.type==="shield"?"S":"F",p.r.x+11,p.r.y+17,15,"#191928","center")});
+ctx.fillStyle="#4b3728";ctx.fillRect(400,390,7,50);ctx.fillStyle=checkpoint.reached?"#41d264":"#b4b4be";ctx.beginPath();ctx.moveTo(407,390);ctx.lineTo(438,400);ctx.lineTo(407,412);ctx.fill();
+enemies.forEach(e=>{let r=e.r;ctx.fillStyle="#197341";ctx.fillRect(r.x,r.y+10,30,19);ctx.fillStyle="#41d264";ctx.fillRect(r.x+3,r.y,24,18);ctx.fillStyle="#fff";ctx.fillRect(r.x+5,r.y+6,7,8);ctx.fillRect(r.x+19,r.y+6,7,8);ctx.fillStyle="#191928";ctx.fillRect(r.x+8,r.y+9,3,4);ctx.fillRect(r.x+21,r.y+9,3,4)});
+if(boss&&bossHP>0){ctx.fillStyle=d.boss;ctx.fillRect(boss.x+5,boss.y,55,45);ctx.fillStyle="#ffdc37";ctx.beginPath();ctx.moveTo(boss.x+8,boss.y+5);ctx.lineTo(boss.x+3,boss.y-12);ctx.lineTo(boss.x+23,boss.y+5);ctx.fill();ctx.beginPath();ctx.moveTo(boss.x+43,boss.y+5);ctx.lineTo(boss.x+61,boss.y-12);ctx.lineTo(boss.x+57,boss.y+10);ctx.fill();ctx.fillStyle="#fff";ctx.fillRect(boss.x+12,boss.y+12,13,13);ctx.fillRect(boss.x+40,boss.y+12,13,13);ctx.fillStyle="#e63746";ctx.fillRect(boss.x+17,boss.y+17,5,6);ctx.fillRect(boss.x+45,boss.y+17,5,6)}
+shots.forEach(s=>{ctx.fillStyle="#ff9128";ctx.beginPath();ctx.arc(s.r.x+7,s.r.y+7,8,0,7);ctx.fill()});
+if(bossHP>0){ctx.fillStyle="#191928";round(265,48,270,23,6);ctx.fillStyle="#e63746";round(270,53,260,13,4);ctx.fillStyle="#41d264";round(270,53,260*bossHP/bossMax,13,4);drawText("BOSS",400,37,16,"#fff","center")}
+if(exit&&bossHP<=0){ctx.fillStyle="#503723";ctx.fillRect(exit.x+8,exit.y,6,60);ctx.fillStyle="#e63746";ctx.beginPath();ctx.moveTo(exit.x+14,exit.y);ctx.lineTo(exit.x+42,exit.y+10);ctx.lineTo(exit.x+14,exit.y+22);ctx.fill()}
+drawPet();drawPlayer();particles.forEach(p=>{ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,5,5)});
+ctx.fillStyle="#19284b";round(8,8,350,34,8);drawText(`LV ${level+1}  COINS ${data.coins}  GEMS ${data.gems}  LIVES ${lives}`,16,31,16);
+button(710,10,75,35,"PAUSE","#914bdc");
+button(20,405,75,55,"◀","#1e375f");button(110,405,75,55,"▶","#1e375f");button(690,405,90,55,"JUMP","#1e375f");button(590,405,80,55,"DASH","#914bdc");
+drawText(dashCooldown>0?`Dash: ${Math.ceil(dashCooldown/10)}`:"Dash ready!",600,395,14,"#fff");
+if(shield>0)drawText("SHIELD ACTIVE",400,25,15,"#64dcff","center");else if(speedBoost>0)drawText("SPEED BOOST",400,25,15,"#ff9128","center");
+}
+function drawTitle(){background();ctx.fillStyle="#50b94b";ctx.fillRect(0,350,W,130);ctx.fillStyle="#784b2d";ctx.fillRect(0,390,W,90);drawText("PIXEL QUEST",400,94,56,"#ffdc37","center");let y=115+Math.sin(frame*.08)*7;ctx.fillStyle=skins[data.skin]||skins.Blue;ctx.fillRect(385,y+25,30,35);ctx.fillStyle="#f5af78";ctx.fillRect(390,y,22,25);ctx.fillStyle="#552d1e";ctx.fillRect(389,y,24,8);button(290,155,220,48,"PLAY","#41b94b");button(290,213,220,48,"COIN SHOP","#2d69e6");button(290,271,220,48,"SETTINGS","#914bdc");button(290,329,220,48,"STATISTICS","#ff9128");drawText(`Coins: ${data.coins}`,15,30,19,"#ffdc37");drawText(`Player level: ${playerLevel()}`,650,30,18)}
+function drawShop(){ctx.fillStyle="#1e2850";ctx.fillRect(0,0,W,H);drawText("COIN SHOP",400,60,45,"#ffdc37","center");drawText(`Coins: ${data.coins}   Gems: ${data.gems}`,20,85,18,"#ffdc37");button(180,95,150,38,"SKINS",shopTab==="skins"?"#2d69e6":"#914bdc");button(350,95,150,38,"PETS",shopTab==="pets"?"#2d69e6":"#914bdc");button(520,95,150,38,"UPGRADES",shopTab==="upgrades"?"#2d69e6":"#914bdc");if(shopTab==="skins"){Object.keys(skins).forEach((n,i)=>{let y=155+i*42;if(y>385)return;ctx.fillStyle="#3c5082";round(130,y,540,36,8);ctx.fillStyle=skins[n];ctx.fillRect(145,y+6,24,24);drawText(n,190,y+25,18);drawText(data.skin===n?"EQUIPPED":data.ownedSkins.includes(n)?"OWNED":skinPrices[n]+" coins",510,y+25,17,"#ffdc37")})}else if(shopTab==="pets"){Object.keys(pets).forEach((n,i)=>{let y=155+i*48;ctx.fillStyle="#3c5082";round(130,y,540,40,8);drawText(n,160,y+26,18);drawText(data.pet===n?"EQUIPPED":data.ownedPets.includes(n)?"OWNED":pets[n]+" coins",510,y+26,17,"#ffdc37")})}else{["Extra life","Super jump","Speed boots"].forEach((n,i)=>{let y=155+i*70;ctx.fillStyle="#3c5082";round(130,y,540,60,8);drawText(n,150,y+25,19);drawText(["10","15","20"][i]+" coins",400,y+35,17,"#ffdc37");drawText("Owned: "+[data.extraLives,data.jumpUpgrade,data.speedUpgrade][i],550,y+35,17,"#41d264")})}button(20,20,120,42,"BACK","#e63746");drawText("Tap an item to buy it or equip it",400,455,16,"#fff","center")}
+function drawSettings(){ctx.fillStyle="#1e2850";ctx.fillRect(0,0,W,H);drawText("SETTINGS",400,70,50,"#ffdc37","center");drawText("Music",175,150);drawText("Sound effects",145,210);drawText("Difficulty",175,270);drawText("Music volume",155,335);button(500,125,150,45,settings.music?"ON":"OFF",settings.music?"#41b94b":"#e63746");button(500,185,150,45,settings.sound?"ON":"OFF",settings.sound?"#41b94b":"#e63746");button(500,245,150,45,settings.difficulty,"#2d69e6");button(500,310,45,40,"-","#914bdc");button(605,310,45,40,"+","#914bdc");drawText(Math.round(settings.volume*100)+"%",558,338,20,"#ffdc37");button(20,20,120,42,"BACK","#e63746");drawText("Settings are saved automatically",400,435,16,"#fff","center")}
+function drawStats(){ctx.fillStyle="#192346";ctx.fillRect(0,0,W,H);drawText("PLAYER STATISTICS",400,70,42,"#ffdc37","center");let lines=[`Player level: ${playerLevel()}`,`Experience: ${data.xp} XP`,`Total coins collected: ${data.totalCoins}`,`Gems collected: ${data.gems}`,`Levels completed: ${data.completed}`,`Bosses defeated: ${data.bosses}`,`Times defeated: ${data.deaths}`,`Achievements: ${data.achievements.length}`];lines.forEach((s,i)=>drawText(s,400,130+i*37,20,"#fff","center"));button(20,20,120,42,"BACK","#e63746")}
+function drawPause(){ctx.fillStyle="rgba(0,0,0,.7)";ctx.fillRect(0,0,W,H);drawText("PAUSED",400,155,55,"#ffdc37","center");button(290,205,220,48,"RESUME","#41b94b");button(290,265,220,48,"MAIN MENU","#2d69e6")}
+function drawEnd(won){ctx.fillStyle=won?"#236e4b":"#23284b";ctx.fillRect(0,0,W,H);drawText(won?"YOU WIN!":"GAME OVER",400,170,60,won?"#ffdc37":"#e63746","center");drawText(won?"You defeated all five world bosses!":`Coins collected this run: ${runCoins}`,400,235,22,"#fff","center");button(290,280,220,48,"MAIN MENU","#2d69e6")}
+function update(){frame++;if(state!=="playing")return;
+let speed=Math.min(7,4+data.speedUpgrade*.5)+(speedBoost>0?2:0),dx=0;if(keys.ArrowLeft||keys.a||touch.left){dx=-speed;player.dir=-1}if(keys.ArrowRight||keys.d||touch.right){dx=speed;player.dir=1}
+if(touch.jump){touch.jump=false;tryJump()}if(keys._jump){keys._jump=false;tryJump()}
+if(touch.dash){touch.dash=false;tryDash()}if(keys._dash){keys._dash=false;tryDash()}
+if(dash>0){moveX(player.dir*13);dash--}else moveX(dx);
+player.vy=Math.min(player.vy+.55,11);let grounded=moveY();if(grounded)player.jumps=2;
+if(dashCooldown>0)dashCooldown--;if(invincible>0)invincible--;if(shield>0)shield--;if(speedBoost>0)speedBoost--;
+for(let r of coins.slice())if(hit(player,r)){coins.splice(coins.indexOf(r),1);data.coins++;data.totalCoins++;runCoins++;score+=10;xpAdd(5);burst(r.x,r.y,"#ffdc37");tone();save()}
+for(let r of gems.slice())if(hit(player,r)){gems.splice(gems.indexOf(r),1);data.gems++;score+=50;xpAdd(20);burst(r.x,r.y,"#28e6f5",15);tone([880,1175,1400]);save()}
+for(let p of powerups.slice())if(hit(player,p.r)){powerups.splice(powerups.indexOf(p),1);if(p.type==="shield")shield=600;else speedBoost=600;burst(player.x,player.y,p.type==="shield"?"#64dcff":"#ff9128",15);tone([659,880])}
+if(hit(player,rect(400,390,40,50))&&!checkpoint.reached){checkpoint={x:405,y:400,reached:true};burst(420,390,"#41d264",15)}
+for(let e of enemies.slice()){let r=e.r;r.x+=e.speed*diff()[1];if(r.x<40||r.x+r.w>760)e.speed*=-1;for(let b of solids)if(hit(r,b)){e.speed*=-1;break}if(hit(player,r)){if(player.vy>0&&player.y+player.h<r.y+20){enemies.splice(enemies.indexOf(e),1);player.vy=-9;score+=25;xpAdd(10);burst(r.x,r.y,"#41d264")}else hurt()}}
+if(boss&&bossHP>0){boss.x+=bossDir*1.5*diff()[1];if(boss.x<300)bossDir=1;if(boss.x+boss.w>760)bossDir=-1;if(frame%Math.max(35,85-level*8)===0){let dir=player.x<boss.x?-1:1;shots.push({r:rect(boss.x+30,boss.y+25,15,15),speed:dir*(3+level*.4)})}if(hit(player,boss)){if(player.vy>0&&player.y+player.h<boss.y+25){bossHP--;player.vy=-10;bossDir*=-1;burst(boss.x,boss.y,"#914bdc",12);tone([300,500])}else hurt()}}
+for(let s of shots.slice()){s.r.x+=s.speed;if(s.r.x<0||s.r.x>800){shots.splice(shots.indexOf(s),1);continue}if(hit(player,s.r)){shots.splice(shots.indexOf(s),1);hurt()}}
+if(boss&&bossHP<=0){boss=null;data.bosses++;data.coins+=10;score+=100;xpAdd(50);achievement("First boss defeated");burst(600,350,"#ffdc37",30);save()}
+if(player.y>H)hurt();
+if(bossHP<=0&&exit&&hit(player,exit)){data.completed++;data.coins+=5;xpAdd(30);if(level===0)achievement("Forest explorer");if(level===4)achievement("Space champion");save();level++;if(level>=worlds.length)state="won";else loadLevel(level)}
+if(data.totalCoins>=50)achievement("Coin collector");if(data.deaths===0&&data.completed>=1)achievement("Untouchable");
+for(let p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.15;p.life--}particles=particles.filter(p=>p.life>0);
+}
+function tryJump(){if(state==="playing"&&player.jumps>0){player.vy=-diff()[2]-Math.min(data.jumpUpgrade,5);player.jumps--;tone([523,784])}}
+function tryDash(){if(state==="playing"&&dashCooldown<=0){dash=9;dashCooldown=55;burst(player.x,player.y,"#2d69e6",8)}}
+function point(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}}
+function handleTap(p){let x=p.x,y=p.y;
+if(state==="title"){if(y>=155&&y<203&&x>=290&&x<=510)startGame();else if(y>=213&&y<261&&x>=290&&x<=510)state="shop";else if(y>=271&&y<319&&x>=290&&x<=510)state="settings";else if(y>=329&&y<377&&x>=290&&x<=510)state="stats"}
+else if(state==="settings"){if(x<140&&y<65)state="title";else if(y>=125&&y<170&&x>=500&&x<=650)settings.music=!settings.music;else if(y>=185&&y<230&&x>=500&&x<=650)settings.sound=!settings.sound;else if(y>=245&&y<290&&x>=500&&x<=650)settings.difficulty=["Easy","Normal","Hard"][(["Easy","Normal","Hard"].indexOf(settings.difficulty)+1)%3];else if(y>=310&&y<350&&x>=490&&x<555)settings.volume=Math.max(0,settings.volume-.1);else if(y>=310&&y<350&&x>=600&&x<660)settings.volume=Math.min(1,settings.volume+.1);saveSettings()}
+else if(state==="stats"){if(x<140&&y<65)state="title"}
+else if(state==="shop"){if(x<140&&y<65){state="title";return}if(y>=95&&y<133){if(x>=180&&x<330)shopTab="skins";else if(x>=350&&x<500)shopTab="pets";else if(x>=520&&x<670)shopTab="upgrades";return}
+if(shopTab==="skins"){Object.keys(skins).forEach((n,i)=>{if(y>=155+i*42&&y<191+i*42)buySkin(n)})}else if(shopTab==="pets"){Object.keys(pets).forEach((n,i)=>{if(y>=155+i*48&&y<195+i*48)buyPet(n)})}else{for(let i=0;i<3;i++)if(y>=155+i*70&&y<215+i*70)buyUpgrade(i)}}
+else if(state==="playing"){if(x>700&&y<55)state="paused";else if(y>400&&x<100)touch.left=true;else if(y>400&&x<190)touch.right=true;else if(y>400&&x>680)tryJump();else if(y>400&&x>580&&x<680)tryDash()}
+else if(state==="paused"){if(y>200&&y<255)state="playing";else if(y>260&&y<320)state="title"}
+else if(state==="gameover"||state==="won")state="title"}
+canvas.addEventListener("pointerdown",e=>{e.preventDefault();let p=point(e);pointer=p;if(state==="playing"){if(p.y>400&&p.x<100)touch.left=true;else if(p.y>400&&p.x<190)touch.right=true;else if(p.y>400&&p.x>680)tryJump();else if(p.y>400&&p.x>580&&p.x<680)tryDash();else handleTap(p)}else handleTap(p)});
+canvas.addEventListener("pointerup",()=>{touch.left=false;touch.right=false;pointer=null});
+canvas.addEventListener("pointercancel",()=>{touch.left=false;touch.right=false;pointer=null});
+window.addEventListener("keydown",e=>{keys[e.key]=true;if([" ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))e.preventDefault();if(e.key===" "||e.key==="ArrowUp"||e.key==="w")keys._jump=true;if(e.key==="Shift")keys._dash=true;if(e.key==="p"||e.key==="Escape"){if(state==="playing")state="paused";else if(state==="paused")state="playing";else if(["shop","settings","stats"].includes(state))state="title"}if(state==="title"&&e.key==="Enter")startGame();if(state==="paused"&&e.key==="m")state="title";if(state==="gameover"||state==="won"){if(e.key==="Enter")state="title"}});
+window.addEventListener("keyup",e=>{keys[e.key]=false});
+function draw(){if(state==="title")drawTitle();else if(state==="shop")drawShop();else if(state==="settings")drawSettings();else if(state==="stats")drawStats();else if(state==="playing")drawWorld();else if(state==="paused"){drawWorld();drawPause()}else if(state==="gameover")drawEnd(false);else if(state==="won")drawEnd(true)}
+function loop(){update();draw();requestAnimationFrame(loop)}
+loadLevel(0);loop();
+</script>
+</body>
+</html>
